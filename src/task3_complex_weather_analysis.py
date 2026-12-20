@@ -73,19 +73,37 @@ def generate_daily_report(analysis):
     Returns:
         str: A detailed report as a string.
     """
-    lines = [f"Weather report for {analysis['date']}: {analysis.get('weather_description', '')}"]
-    lines.append(f"Temperature: Max {analysis['temperature_swing']}°C swing between day and night")
-    lines.append("- It is a hot day." if analysis.get("is_hot_day") else "- It is not a hot day.")
-    lines.append("- It is a windy day." if analysis.get("is_windy_day") else "- It is not a windy day.")
+    lines = [
+        f"Date: {analysis['date']}",
+        f"Weather: {analysis.get('weather_description', '')}",
+    ]
+
+    # Temperature: real max/min when we have them, and the swing on its own line
+    swing = analysis.get("temperature_swing")
+    if "max_temperature" in analysis:
+        line = f"Temperature: Max {analysis['max_temperature']}°C"
+        if "min_temperature" in analysis:
+            line += f", Min {analysis['min_temperature']}°C"
+        lines.append(line)
+    elif swing is not None:
+        # Only the swing is known (no max/min): say how far Max is above Min
+        lines.append(f"Temperature: Max {swing}°C above Min (day-night swing)")
+    if swing is not None:
+        is_large = analysis.get("is_large_swing", swing > 10)
+        verdict = "a significant swing (more than 10°C)" if is_large else "not a significant swing"
+        lines.append(f"- Day-night temperature swing: {swing}°C, {verdict}.")
+
+    lines.append("- It was a hot day." if analysis.get("is_hot_day") else "- It was not a hot day.")
+    lines.append("- It was a windy day." if analysis.get("is_windy_day") else "- It was not a windy day.")
     if analysis.get("is_uncomfortable_day"):
-        lines.append("- Humidity is uncomfortable.")
+        lines.append("- The humidity made the day uncomfortable.")
     else:
-        lines.append("- Humidity is comfortable.")
+        lines.append("- The humidity was comfortable.")
     if analysis.get("is_rainy_day"):
-        severity = analysis.get("rain_severity", "some")
-        lines.append(f"- Rain expected ({severity}).")
+        severity = analysis.get("rain_severity")
+        lines.append(f"- It was a rainy day ({severity} rain)." if severity else "- It was a rainy day.")
     else:
-        lines.append("- There is no precipitation.")
+        lines.append("- There was no precipitation.")
     return "\n".join(lines)
 
 
@@ -103,28 +121,33 @@ def summarize_weather_analysis(analyses):
     if not analyses:
         return "No data to summarize."
 
-    def day_with_max(key, fallback):
-        best = max(analyses, key=lambda a: a.get(key, a.get(fallback, 0)))
-        return best["date"]
+    def day_with_max(key):
+        """Return (date, value) of the day with the largest value of `key`,
+        or (None, None) if no day has that value."""
+        days = [a for a in analyses if key in a]
+        if not days:
+            return None, None
+        best = max(days, key=lambda a: a[key])
+        return best["date"], best[key]
 
-    hottest = day_with_max("max_temperature", "is_hot_day")
-    windiest = day_with_max("wind_speed", "is_windy_day")
-    most_humid = day_with_max("humidity", "is_uncomfortable_day")
-    rainiest = day_with_max("precipitation", "is_rainy_day")
+    def line(label, key, template):
+        date, value = day_with_max(key)
+        if date is None:
+            return f"{label}: no data"
+        return f"{label}: {date} " + template.format(value)
 
     hot_count = sum(1 for a in analyses if a.get("is_hot_day"))
     windy_count = sum(1 for a in analyses if a.get("is_windy_day"))
     rainy_count = sum(1 for a in analyses if a.get("is_rainy_day"))
 
     return "\n".join([
-        f"Summary for {len(analyses)} days:",
-        f"Hottest day: {hottest}",
-        f"Windiest day: {windiest}",
-        f"Most humid day: {most_humid}",
-        f"Rainiest day: {rainiest}",
+        f"Weather Summary ({len(analyses)} days):",
+        line("Hottest day", "max_temperature", "with a maximum temperature of {}°C"),
+        line("Windiest day", "wind_speed", "with wind speeds of {} km/h"),
+        line("Most humid day", "humidity", "with a humidity level of {}%"),
+        line("Rainiest day", "precipitation", "with {} mm of precipitation"),
         f"Hot days: {hot_count}, windy days: {windy_count}, rainy days: {rainy_count}",
     ])
-
 
 if __name__ == "__main__":
     # Load the JSON data
@@ -137,6 +160,7 @@ if __name__ == "__main__":
     for analysis in analyses:
         report = generate_daily_report(analysis)
         print(report)
+        print()
 
     # Generate and print a summary report
     summary_report = summarize_weather_analysis(analyses)
